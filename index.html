@@ -488,6 +488,8 @@ function wpDecrypt(obj,pass){
 var fWin=72;
 var wpMkt=null;
 function wpSetWin(v){ fWin=parseInt(v,10)||0; renderFeed(); }
+var WP_DATA_SRC=['ECB','CoinGecko','ExchangeRate-API','Alpha Vantage','World Bank','US Bureau of Labor Statistics'];
+function wpIsData(a){ return WP_DATA_SRC.indexOf(a.sourceName)!==-1; }
 function wpTs(a){
   var d=a&&a.pubDate; if(!d) return 0;
   if(/^\d{8}T\d{6}/.test(d)){ d=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8)+'T'+d.slice(9,11)+':'+d.slice(11,13)+':'+d.slice(13,15); }
@@ -496,7 +498,7 @@ function wpTs(a){
 function wpAgeStr(a){ var h=Math.round((Date.now()-wpTs(a))/3600000); return h<1?'<1h':(h<48?h+'h':Math.round(h/24)+'d'); }
 function wpFreshArts(cats,max){
   var now=Date.now();
-  var base=articles.filter(function(a){ return !cats||cats.indexOf(a.category)!==-1; }).map(function(a){ return {a:a,t:wpTs(a)}; }).filter(function(x){ return x.t&&x.t<=now+3600000; });
+  var base=articles.filter(function(a){ return !wpIsData(a)&&(!cats||cats.indexOf(a.category)!==-1); }).map(function(a){ return {a:a,t:wpTs(a)}; }).filter(function(x){ return x.t&&x.t<=now+3600000; });
   var f=base.filter(function(x){ return now-x.t<=72*3600000; });
   if(f.length<12) f=base.filter(function(x){ return now-x.t<=168*3600000; });
   f.sort(function(x,y){ return y.t-x.t; });
@@ -1549,9 +1551,10 @@ function renderFeed(){
   var q=(document.getElementById('search-in').value||'').toLowerCase();
   var FINANCE_CATS=['Economy','Finance','Markets','Technology','Security'];
   var win=fWin,widened=false;
-  if(win&&win<168){ var nowT=Date.now(); var nf=articles.filter(function(a){ var t=wpTs(a); return t&&nowT-t<=win*3600000; }).length; if(nf<15){ win=168; widened=true; } }
+  if(win&&win<168){ var nowT=Date.now(); var nf=articles.filter(function(a){ var t=wpTs(a); return !wpIsData(a)&&t&&nowT-t<=win*3600000; }).length; if(nf<15){ win=168; widened=true; } }
   var fnEl=document.getElementById('fresh-note'); if(fnEl) fnEl.textContent=widened?'Few items in that window, showing last 7 days':'';
   var list=articles.filter(function(a){
+    if(wpIsData(a)) return false;
     if(win){ var tt=wpTs(a); if(tt&&Date.now()-tt>win*3600000) return false; }
     if(fSrc!=='all'&&a.sourceType!==fSrc)return false;
     if(fCat&&a.category!==fCat)return false;
