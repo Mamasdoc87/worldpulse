@@ -218,11 +218,6 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
   <div id="serr" style="display:none;color:#e63946;font-size:12px;margin-bottom:10px;padding:8px;background:rgba(230,57,70,.08);border-radius:6px;">Please enter your Anthropic API key.</div>
   <div id="ok-msg" style="display:none;color:#2a9d8f;font-size:12px;margin-bottom:10px;padding:8px;background:rgba(42,157,143,.08);border-radius:6px;"></div>
 
-  <div style="background:#1a2030;border:1px solid #2a9d8f;border-radius:8px;padding:14px;margin-bottom:12px;">
-    <div style="font-size:10px;font-weight:700;letter-spacing:1.5px;color:#2a9d8f;text-transform:uppercase;margin-bottom:8px;">&#11015; Portable Version — Use on Any Device</div>
-    <div style="font-size:11px;color:#6b7f99;line-height:1.6;margin-bottom:10px;">After loading your keys above, click this to download a personal copy with keys permanently baked in. Open it anywhere — no setup needed.</div>
-    <button onclick="wpBakeKeys()" style="width:100%;background:#2a9d8f;color:#fff;border:none;border-radius:8px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;font-family:sans-serif;">&#11015; Download Personal WorldPulse (keys inside)</button>
-  </div>
   <button onclick="wpLaunch()" style="width:100%;background:#00b4d8;color:#0a0d12;border:none;border-radius:8px;padding:13px;font-size:15px;font-weight:700;cursor:pointer;font-family:sans-serif;">Launch WorldPulse &rarr;</button>
 </div>
 </div>
@@ -353,7 +348,15 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
           <button onclick="runMacroAnalysis('short')" style="flex:1;background:#1a2030;color:#e8edf4;border:1px solid #1e2d42;border-radius:5px;padding:7px 6px;font-size:11px;cursor:pointer;min-width:60px;">Short Term</button>
           <button onclick="runMacroAnalysis('long')" style="flex:1;background:#1a2030;color:#e8edf4;border:1px solid #1e2d42;border-radius:5px;padding:7px 6px;font-size:11px;cursor:pointer;min-width:60px;">Long Term</button>
         </div>
+        <div style="margin-bottom:8px;">
+          <div style="font-size:10px;letter-spacing:1.5px;color:#f4a261;font-weight:700;margin-bottom:4px;">MY WATCHLIST (used by Macro and the AI Analyst)</div>
+          <input id="watch-in" type="text" autocomplete="off" placeholder="e.g. AMD, NVDA, TSM, Brent oil, EUR/USD, gold" oninput="wpSaveWatch()" style="width:100%;box-sizing:border-box;background:#0a0d12;border:1px solid #1e2d42;border-radius:6px;padding:8px 10px;color:#e8edf4;font-size:12px;font-family:monospace;outline:none;">
+        </div>
         <div id="macro-result" style="font-size:11px;color:#9dafc8;line-height:1.7;max-height:400px;overflow-y:auto;"></div>
+        <div style="margin-top:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-size:10px;letter-spacing:1.5px;color:#6b7f99;font-weight:700;">SAVED ANALYSES</span><button onclick="wpClearHist()" style="background:none;border:none;color:#6b7f99;font-size:10px;cursor:pointer;">clear</button></div>
+          <div id="macro-hist" style="font-size:11px;"></div>
+        </div>
       </div>
       <div class="rpt">Trending</div>
       <div id="trends"><div style="font-size:11px;color:var(--dim)">Fetch news to see trends</div></div>
@@ -471,6 +474,8 @@ function wpDecrypt(obj,pass){
    .then(function(pt){return new TextDecoder().decode(pt);});
 }
 
+function wpInitFinance(){ wpLoadWatch(); wpRenderHist(); }
+setTimeout(wpInitFinance,300);
 function wpSaveCloud() {
   var token = (document.getElementById('gh-token').value||'').trim();
   var gistId = (document.getElementById('gh-gist-id').value||'').trim();
@@ -643,6 +648,49 @@ document.getElementById('keybtn').addEventListener('click', showSetup);
 document.getElementById('k-anthropic').addEventListener('keydown', function(e){ if(e.key==='Enter') wpLaunch(); });
 
 // MACRO INTELLIGENCE ENGINE
+
+// WATCHLIST + SAVED MACRO ANALYSES
+function wpGetWatch(){ try{ return (localStorage.getItem('wp_watch')||'').trim(); }catch(e){ return ''; } }
+function wpSaveWatch(){ try{ localStorage.setItem('wp_watch', (document.getElementById('watch-in').value||'').trim()); }catch(e){} }
+function wpLoadWatch(){ var w=document.getElementById('watch-in'); if(w) w.value=wpGetWatch(); }
+function wpGetHist(){ try{ return JSON.parse(localStorage.getItem('wp_macro_hist')||'[]'); }catch(e){ return []; } }
+function wpAddHist(mode,html,text){
+  var h=wpGetHist(); h.unshift({t:new Date().toISOString(),mode:mode,html:html,text:text,watch:wpGetWatch()});
+  h=h.slice(0,25);
+  try{ localStorage.setItem('wp_macro_hist',JSON.stringify(h)); }catch(e){ try{ localStorage.setItem('wp_macro_hist',JSON.stringify(h.slice(0,8))); }catch(e2){} }
+  wpRenderHist();
+}
+function wpRenderHist(){
+  var el=document.getElementById('macro-hist'); if(!el) return;
+  var h=wpGetHist();
+  if(!h.length){ el.innerHTML='<div style="color:#3a4a60;">Nothing saved yet. Each analysis is saved here automatically.</div>'; return; }
+  el.innerHTML=h.map(function(x,i){
+    var d=new Date(x.t);
+    var lab=d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' - '+x.mode;
+    return '<div style="display:flex;gap:6px;margin:3px 0;"><button onclick="wpOpenHist('+i+')" style="flex:1;text-align:left;background:#1a2030;color:#e8edf4;border:1px solid #1e2d42;border-radius:5px;padding:6px 8px;font-size:11px;cursor:pointer;">'+lab+'</button><button onclick="wpDelHist('+i+')" style="background:none;border:1px solid #1e2d42;color:#6b7f99;border-radius:5px;font-size:11px;cursor:pointer;">x</button></div>';
+  }).join('');
+}
+function wpOpenHist(i){ var h=wpGetHist(); if(!h[i]) return; var el=document.getElementById('macro-result'); el.innerHTML='<div style="color:#6b7f99;font-size:10px;margin-bottom:6px;">Saved '+new Date(h[i].t).toLocaleString('en-GB')+'</div><div style="line-height:1.8;color:#9dafc8;">'+h[i].html+'</div>'; }
+function wpDelHist(i){ var h=wpGetHist(); h.splice(i,1); try{ localStorage.setItem('wp_macro_hist',JSON.stringify(h)); }catch(e){} wpRenderHist(); }
+function wpClearHist(){ try{ localStorage.removeItem('wp_macro_hist'); }catch(e){} wpRenderHist(); }
+
+
+function wpMd(t){
+  var e=String(t||'').split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;');
+  var lines=e.split('\n'),out=[];
+  for(var i=0;i<lines.length;i++){
+    var l=lines[i].trim();
+    if(/^-{3,}$/.test(l)){out.push('<hr style="border:none;border-top:1px solid #1e2d42;margin:8px 0;">');continue;}
+    var m=l.match(/^(#{1,4})\s+(.*)$/);
+    if(m){out.push('<div style="color:#e8edf4;font-weight:700;margin-top:8px;">'+m[2]+'</div>');continue;}
+    if(/^[-*]\s+/.test(l)){l='&bull; '+l.replace(/^[-*]\s+/,'');}
+    out.push(l);
+  }
+  var h=out.join('<br>');
+  h=h.replace(/\*\*([^*]+)\*\*/g,'<strong style="color:#e8edf4;">$1</strong>').replace(/\*([^*]+)\*/g,'<em>$1</em>');
+  return h;
+}
+
 async function runMacroAnalysis(mode) {
   var el = document.getElementById('macro-result');
   if(!el) return;
@@ -659,10 +707,11 @@ async function runMacroAnalysis(mode) {
     'For each connection: Event A -> Event B, Type (DIRECT/INDIRECT), Impact (POSITIVE/NEGATIVE), Mechanism (1-2 sentences), Strength (HIGH/MEDIUM/LOW), Timeline.\n'+
     'End with a MACRO OUTLOOK paragraph.\n'+
     'Focus on non-obvious important connections like: war -> oil price (DIRECT) -> semiconductor costs (INDIRECT).\n\n'+
+    (wpGetWatch()?'The investor watches: '+wpGetWatch()+'. After the MACRO OUTLOOK add a section titled WATCHLIST IMPACT with one line per watched item: expected direction (UP/DOWN/MIXED), the main driver from the headlines, and confidence.\n\n':'')+
     'HEADLINES:\n'+headlines;
   try {
     var result = await claude(p);
-    var html = result
+    var html = wpMd(result)
       .split('DIRECT').join('<span style="color:#e63946;font-weight:700">DIRECT</span>')
       .split('INDIRECT').join('<span style="color:#f4a261;font-weight:700">INDIRECT</span>')
       .split('POSITIVE').join('<span style="color:#2a9d8f;font-weight:700">POSITIVE</span>')
@@ -670,9 +719,11 @@ async function runMacroAnalysis(mode) {
       .split('HIGH').join('<span style="color:#e63946;font-weight:600">HIGH</span>')
       .split('MEDIUM').join('<span style="color:#f4a261;font-weight:600">MEDIUM</span>')
       .split(' LOW ').join(' <span style="color:#2a9d8f;font-weight:600">LOW</span> ')
+      .split('WATCHLIST IMPACT').join('<br><strong style="color:#2a9d8f;display:block;margin-top:10px;border-top:1px solid #1e2d42;padding-top:8px;">WATCHLIST IMPACT</strong>')
       .split('MACRO OUTLOOK').join('<br><strong style="color:#f4a261;display:block;margin-top:10px;border-top:1px solid #1e2d42;padding-top:8px;">MACRO OUTLOOK</strong>')
       .split('\n\n').join('<br><br>').split('\n').join('<br>');
     el.innerHTML = '<div style="line-height:1.8;color:#9dafc8;">'+html+'</div>';
+    wpAddHist(mode,html,result);
   } catch(e) { el.innerHTML = '<div style="color:#e63946;">Failed: '+e.message+'</div>'; }
 }
 
@@ -787,9 +838,9 @@ function parseRSS(xml,name,type,lang){
     var get=function(){for(var i=0;i<arguments.length;i++){var el=item.querySelector(arguments[i]);if(el)return(el.textContent||'').trim();}return '';};
     var t=get('title'); if(!t||t.length<5) return null;
     return {rawTitle:t,rawDesc:get('description','summary','content').replace(/<[^>]+>/g,'').slice(0,250),
-            link:get('link','guid'),pubDate:get('pubDate','published','updated'),
+            link:get('link','guid'),pubDate:(function(){var d=get('pubDate','published','updated');if(!d){var n=item.getElementsByTagNameNS('*','date')[0];if(n)d=(n.textContent||'').trim();}if(!d)d=new Date().toUTCString();return d;})(),
             sourceName:name,sourceType:type,sourceLang:lang,isLive:true};
-  }).filter(Boolean);
+  }).filter(Boolean).filter(function(a){var t=Date.parse(a.pubDate);return isNaN(t)||(Date.now()-t)<45*864e5;});
 }
 async function fetchRSS(url,name,type,lang){
   var el=addLog('Fetching '+name+'...','active');
@@ -1107,6 +1158,7 @@ function buildArticle(e,orig){
 
 // ENRICH WITH CLAUDE
 async function enrichArticles(raw){
+  try{ raw=raw.filter(function(a){var t=(typeof parseDate==='function')?parseDate(a.pubDate):Date.parse(a.pubDate);return !t||isNaN(t)||(Date.now()-t)<45*864e5;}); }catch(e){}
   if(!raw.length) return [];
   var el=addLog('Claude: processing '+raw.length+' articles...','active');
   var list=raw.slice(0,8).map(function(a,i){
@@ -1259,7 +1311,6 @@ async function fetchAll(append){
     fetches.push(fetchRSS('https://www.cnbc.com/id/15839135/device/rss/rss.html','CNBC Currencies','press','English'));
     fetches.push(fetchRSS('https://www.cnbc.com/id/10000108/device/rss/rss.html','CNBC Banks','press','English'));
     fetches.push(fetchRSS('https://www.cnbc.com/id/10000110/device/rss/rss.html','CNBC Consumer','press','English'));
-    fetches.push(fetchRSS('https://www.cnbc.com/id/10000148/device/rss/rss.html','CNBC Defence','press','English'));
     fetches.push(fetchRSS('https://www.cnbc.com/id/10000102/device/rss/rss.html','CNBC Luxury','press','English'));
     fetches.push(fetchRSS('https://www.allsides.com/rss/news','AllSides (Balanced)','press','English'));
     fetches.push(fetchRSS('https://rss.dw.com/rdf/rss-en-bus','DW Business','press','English'));
@@ -1550,11 +1601,12 @@ async function askAnalyst(){
   var ctx=relevant.length?'Relevant headlines from live feed:\n'+relevant.join('\n'):'Live feed headlines:\n'+allTitles.slice(0,8).join('\n');
   var prompt='You are a senior analyst with expertise in geopolitics, finance, markets, and current events.\n\n'+
     ctx+'\n\n'+
+    (wpGetWatch()?'The user watches these assets: '+wpGetWatch()+'. Where relevant, say how the news affects them.\n\n':'')+
     'User question: '+q+'\n\n'+
     'Answer in 4-5 sentences using both the live headlines above AND your knowledge up to your training cutoff. '+
     'If the question is about a specific stock, company, or financial instrument not in the headlines, provide analysis based on your knowledge of that asset, sector trends, and relevant context. '+
     'Be specific and precise. Do not say you cannot access real-time data  -  give the best answer you can.';
-  try{var t=await claude(prompt);resp.textContent=t;}
+  try{var t=await claude(prompt);resp.innerHTML=wpMd(t);}
   catch(e){resp.textContent='Error: '+e.message;}
 }
 
