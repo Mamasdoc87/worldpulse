@@ -363,6 +363,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
           <input id="watch-in" type="text" autocomplete="off" placeholder="e.g. AMD, NVDA, TSM, Brent oil, EUR/USD, gold" oninput="wpSaveWatch()" style="width:100%;box-sizing:border-box;background:#0a0d12;border:1px solid #1e2d42;border-radius:6px;padding:8px 10px;color:#e8edf4;font-size:12px;font-family:monospace;outline:none;">
         </div>
         <button onclick="wpDailyBrief()" style="width:100%;margin-bottom:8px;background:#0077b6;color:#fff;border:none;border-radius:5px;padding:8px 6px;font-size:11px;font-weight:700;cursor:pointer;">&#128240; Daily Finance Brief</button>
+        <div style="margin-bottom:8px;">
+          <div style="font-size:10px;letter-spacing:1.5px;color:#6b7f99;font-weight:700;margin-bottom:4px;">MARKET PROXY URL (optional: adds indices, oil, yields, VIX)</div>
+          <input id="proxy-in" type="text" autocomplete="off" placeholder="https://worldpulse-markets.yourname.workers.dev" oninput="try{localStorage.setItem('wp_proxy',this.value.trim())}catch(e){}" onchange="wpLoadMarkets()" style="width:100%;box-sizing:border-box;background:#0a0d12;border:1px solid #1e2d42;border-radius:6px;padding:8px 10px;color:#e8edf4;font-size:11px;font-family:monospace;outline:none;">
+        </div>
         <div id="macro-result" style="font-size:11px;color:#9dafc8;line-height:1.7;max-height:400px;overflow-y:auto;"></div>
         <div style="margin-top:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-size:10px;letter-spacing:1.5px;color:#6b7f99;font-weight:700;">SAVED ANALYSES</span><button onclick="wpClearHist()" style="background:none;border:none;color:#6b7f99;font-size:10px;cursor:pointer;">clear</button></div>
@@ -530,6 +534,18 @@ async function wpLoadMarkets(){
       items.push({o:7,label:'Ethereum',text:'$'+wpFmt(j.ethereum.usd,0),chg:j.ethereum.usd_24h_change,chgLabel:'24h',note:'CoinGecko live'});
     })
   ];
+  var pu=''; try{ pu=(localStorage.getItem('wp_proxy')||'').trim(); }catch(e){}
+  if(pu){
+    jobs.push(wpJson(pu).then(function(j){
+      (j.items||[]).forEach(function(i,k){
+        if(i.price==null) return;
+        var y=(i.sym==='^TNX');
+        var txt=y?wpFmt(i.price,2)+'%':wpFmt(i.price,i.price>1000?0:2);
+        if(y&&i.prev) txt+=' ('+((i.price-i.prev)*100>=0?'+':'')+Math.round((i.price-i.prev)*100)+'bp)';
+        items.push({o:20+k,label:i.label,text:txt,chg:(!y&&i.prev)?(i.price/i.prev-1)*100:null,chgLabel:'vs prev close',note:'Yahoo Finance via your proxy'+(i.time?', '+new Date(i.time*1000).toISOString().slice(11,16)+' UTC':'')});
+      });
+    }));
+  }
   await Promise.all(jobs.map(function(p){ return p.catch(function(){}); }));
   items.sort(function(x,y){ return x.o-y.o; });
   wpMkt={t:Date.now(),items:items};
@@ -631,7 +647,7 @@ function wpRenderHealth(){
   var col={LIVE:'#2a9d8f',SLOW:'#f4a261',STALE:'#e63946'};
   el.innerHTML='<div style="margin-bottom:6px;color:#e8edf4;font-weight:700;">'+c.LIVE+' live &middot; '+c.SLOW+' slow (12-72h) &middot; '+c.STALE+' stale (over 72h) of '+rows.length+' sources</div><div style="max-height:200px;overflow-y:auto;">'+rows.map(function(r){ return '<div style="display:flex;gap:8px;padding:1px 0;"><span style="color:'+col[r.st]+';width:42px;font-weight:700;">'+r.st+'</span><span style="flex:1;">'+wpEsc(r.k)+'</span><span>'+r.n+' items, newest '+(r.h>9000?'unknown':(r.h<1?'<1h':Math.round(r.h)+'h'))+'</span></div>'; }).join('')+'</div>';
 }
-function wpInitFinance(){ wpLoadWatch(); wpRenderHist(); wpLoadMarkets(); setInterval(wpLoadMarkets,300000); }
+function wpInitFinance(){ try{ var pi=document.getElementById('proxy-in'); if(pi) pi.value=localStorage.getItem('wp_proxy')||''; }catch(e){} wpLoadWatch(); wpRenderHist(); wpLoadMarkets(); setInterval(wpLoadMarkets,300000); }
 setTimeout(wpInitFinance,300);
 function wpSaveCloud() {
   var token = (document.getElementById('gh-token').value||'').trim();
