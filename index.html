@@ -299,7 +299,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
           <option value="24">Last 24 hours</option><option value="72" selected>Last 3 days</option><option value="168">Last 7 days</option><option value="0">Everything</option>
         </select>
         <span id="fresh-note" style="color:#f4a261;"></span>
+        <button onclick="wpToggleHealth()" style="margin-left:auto;background:#1a2030;color:#9dafc8;border:1px solid #1e2d42;border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;">&#128225; Feed health</button>
       </div>
+      <div id="feed-health" style="display:none;background:#0f1520;border:1px solid #1e2d42;border-radius:6px;padding:8px 10px;margin:0 0 8px 0;font-size:11px;color:#9dafc8;font-family:monospace;"></div>
       <div id="stats" class="stats" style="display:none">
         <div class="stat"><div class="stat-n" id="s-tot">0</div><div class="stat-l">Articles</div></div>
         <div class="stat"><div class="stat-n" id="s-live">0</div><div class="stat-l">Live</div></div>
@@ -546,16 +548,88 @@ async function wpDailyBrief(){
   try{ await wpLoadMarkets(); }catch(e){}
   var w=wpGetWatch();
   var p='You are the chief market strategist writing a morning brief for a private investor. Today is '+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'.\n'+
-    'Use ONLY the market data and headlines below. Never invent prices, index levels, yields or statistics that are not given. If something is not covered, say so.\n'+
+    'Use ONLY the market data and headlines below. Never invent prices, index levels, yields or statistics that are not given. If something is not covered, say so. Cite supporting headline numbers like [3] after each factual claim.\n'+
     'Format exactly:\n## TOP 3 STORIES\n(one line each: what happened and why markets care)\n## MARKETS\n(2-3 sentences using the live data given)\n## WATCH TODAY\n(3 bullet points of things that could move markets)\n'+
     (w?'## WATCHLIST ('+w+')\n(one line per item; only if the headlines mention it, otherwise say no fresh news)\n':'')+
-    'Keep it under 350 words.\n\nMARKET DATA:\n'+wpMktText()+'\n\nHEADLINES (newest first, with age):\n'+arts.map(wpHeadLine).join('\n');
+    'Keep it under 350 words.\n\nMARKET DATA:\n'+wpMktText()+'\n\nHEADLINES (newest first, with age):\n'+wpNumbered(arts);
   try{
     var r=await claude(p,1800);
-    var html=wpMd(r);
+    el.innerHTML='<div style="color:#f4a261;">Checking claims against headlines...</div>';
+    var chk=wpSplitCheck(await wpVerify(r,'MARKET DATA:\n'+wpMktText()+'\n\nHEADLINES:\n'+wpNumbered(arts)));
+    r=chk.text;
+    var html=wpMd(r)+wpSources(r,arts)+chk.note;
     el.innerHTML='<div style="color:#6b7f99;font-size:10px;margin-bottom:6px;">Brief generated '+new Date().toLocaleString('en-GB')+' from '+arts.length+' headlines (newest '+wpAgeStr(arts[0])+' old)</div>'+html;
     wpAddHist('brief',html,r);
   }catch(e){ el.innerHTML='<div style="color:#e63946;">Brief failed: '+String(e&&e.message||e)+'</div>'; }
+}
+
+// ACCURACY: claim check, sources, duplicate grouping, corroborated Breaking, feed health
+function wpEsc(t){ return String(t==null?'':t).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;'); }
+function wpNumbered(arts){ return arts.map(function(a,i){ return '['+(i+1)+'] '+wpHeadLine(a); }).join('\n'); }
+async function wpVerify(draft,evidence){
+  var p='You are a strict fact-checker. The EVIDENCE is the only allowed source of facts.\n\nEVIDENCE:\n'+evidence+'\n\nDRAFT:\n'+draft+'\n\n'+
+    'Rewrite the DRAFT with the same headings and format. Delete or soften any statement, number, direction (rising, falling, extending, record high) or causal claim that the EVIDENCE does not directly support. Keep the [n] citations and make sure each factual claim carries one where a headline supports it. Do not add new facts. Output the corrected draft only, then one last line starting with CHECK: saying in under 25 words what you changed, or CHECK: no changes.';
+  try{ return await claude(p,3600); }catch(e){ return draft+'\nCHECK: verification step failed, treat unverified'; }
+}
+function wpSplitCheck(t){
+  var i=String(t).lastIndexOf('CHECK:');
+  if(i<0) return {text:String(t),note:''};
+  var note=String(t).slice(i+6).trim();
+  return {text:String(t).slice(0,i).trim(),note:'<div style="margin-top:8px;font-size:10px;color:#2a9d8f;">&#10003; Fact-check: '+wpEsc(note)+'</div>'};
+}
+function wpSources(text,arts){
+  var seen={},nums=[],re=/\[(\d{1,3})\]/g,m;
+  while((m=re.exec(text))){ var n=parseInt(m[1],10); if(n>=1&&n<=arts.length&&!seen[n]){ seen[n]=1; nums.push(n); } }
+  nums.sort(function(a,b){return a-b;});
+  if(!nums.length) return '<div style="margin-top:8px;font-size:10px;color:#e63946;">No headline citations found - treat as unverified.</div>';
+  return '<div style="margin-top:10px;border-top:1px solid #1e2d42;padding-top:8px;font-size:10px;color:#6b7f99;"><div style="letter-spacing:1px;font-weight:700;margin-bottom:4px;">SOURCES</div>'+nums.map(function(n){ var a=arts[n-1]; return '<div style="margin:2px 0;">['+n+'] '+wpEsc(a.sourceName)+', '+wpAgeStr(a)+' ago - <a href="'+wpEsc(a.readUrl)+'" target="_blank" rel="noopener" style="color:#00b4d8;">'+wpEsc(a.title.slice(0,90))+'</a></div>'; }).join('')+'</div>';
+}
+var WP_STOP='the and for with from that this over after into amid about than will have has are was were its their says say new more year week day stock stocks shares market markets news report reports'.split(' ');
+function wpToks(t){ var o={}; String(t||'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).forEach(function(w){ if(w.length>3&&WP_STOP.indexOf(w)===-1) o[w]=1; }); return o; }
+function wpTier(a){ var n=a.sourceName||''; if(/reuters|bloomberg|financial times|wsj|wall street|associated press|^ap\b|bbc|cnbc|^dw|ecb|federal reserve|treasury|imf/i.test(n)) return 1; if(/allsides|alpha vantage|coingecko|exchangerate|world bank/i.test(n)) return 3; return 2; }
+var wpAnnKey='';
+function wpAnnotate(){
+  var key=articles.length+':'+(articles.length?articles[articles.length-1].id:0);
+  if(key===wpAnnKey) return; wpAnnKey=key;
+  articles.forEach(function(a){ a.dup=false; a.nsrc=1; a.alsoN=0; a.brk=false; });
+  var list=articles.filter(function(a){ return !wpIsData(a); }).slice().sort(function(a,b){ return wpTs(b)-wpTs(a); });
+  var cl=[];
+  list.forEach(function(a){
+    a._tk=wpToks(a.title); var kA=Object.keys(a._tk), best=null;
+    for(var i=0;i<cl.length&&!best;i++){
+      var c=cl[i]; if(Math.abs(wpTs(a)-wpTs(c.lead))>48*3600000) continue;
+      var inter=0; kA.forEach(function(w){ if(c.lead._tk[w]) inter++; });
+      var uni=kA.length+Object.keys(c.lead._tk).length-inter;
+      if(inter>=3&&uni>0&&inter/uni>=0.45) best=c;
+    }
+    if(best) best.members.push(a); else cl.push({lead:a,members:[a]});
+  });
+  cl.forEach(function(c){
+    var srcs={}; c.members.forEach(function(m){ srcs[m.sourceName]=1; });
+    var n=Object.keys(srcs).length;
+    var lead=c.members.slice().sort(function(x,y){ return wpTier(x)-wpTier(y)||wpTs(y)-wpTs(x); })[0];
+    c.members.forEach(function(m){ m.nsrc=n; m.dup=(m!==lead); m.alsoN=n-1; });
+    var anyHigh=c.members.some(function(m){ return m.priority==='high'; });
+    var hrs=(Date.now()-wpTs(lead))/3600000;
+    lead.brk=anyHigh&&hrs<12&&(n>=2||wpTier(lead)===1);
+  });
+}
+function wpBrk(a){ return a.brk===undefined?a.priority==='high':a.brk; }
+function wpToggleHealth(){
+  var el=document.getElementById('feed-health'); if(!el) return;
+  el.style.display=el.style.display==='none'?'block':'none';
+  if(el.style.display==='block') wpRenderHealth();
+}
+function wpRenderHealth(){
+  var el=document.getElementById('feed-health'); if(!el) return;
+  var g={}, now=Date.now();
+  articles.forEach(function(a){ if(wpIsData(a)) return; var t=wpTs(a); var k=a.sourceName; g[k]=g[k]||{n:0,newest:0}; g[k].n++; if(t>g[k].newest) g[k].newest=t; });
+  var rows=Object.keys(g).map(function(k){ var h=g[k].newest?(now-g[k].newest)/3600000:9999; return {k:k,n:g[k].n,h:h,st:h<12?'LIVE':(h<72?'SLOW':'STALE')}; });
+  if(!rows.length){ el.innerHTML='<div style="color:#6b7f99;">Fetch news first.</div>'; return; }
+  var c={LIVE:0,SLOW:0,STALE:0}; rows.forEach(function(r){ c[r.st]++; });
+  rows.sort(function(a,b){ return b.h-a.h; });
+  var col={LIVE:'#2a9d8f',SLOW:'#f4a261',STALE:'#e63946'};
+  el.innerHTML='<div style="margin-bottom:6px;color:#e8edf4;font-weight:700;">'+c.LIVE+' live &middot; '+c.SLOW+' slow (12-72h) &middot; '+c.STALE+' stale (over 72h) of '+rows.length+' sources</div><div style="max-height:200px;overflow-y:auto;">'+rows.map(function(r){ return '<div style="display:flex;gap:8px;padding:1px 0;"><span style="color:'+col[r.st]+';width:42px;font-weight:700;">'+r.st+'</span><span style="flex:1;">'+wpEsc(r.k)+'</span><span>'+r.n+' items, newest '+(r.h>9000?'unknown':(r.h<1?'<1h':Math.round(r.h)+'h'))+'</span></div>'; }).join('')+'</div>';
 }
 function wpInitFinance(){ wpLoadWatch(); wpRenderHist(); wpLoadMarkets(); setInterval(wpLoadMarkets,300000); }
 setTimeout(wpInitFinance,300);
@@ -782,18 +856,21 @@ async function runMacroAnalysis(mode) {
   var arts = wpFreshArts(cats,40);
   if(arts.length < 3) { el.innerHTML = '<div style="color:#e63946;">Fetch Finance news first.</div>'; return; }
   var bycat = {};
-  arts.forEach(function(a){ if(!bycat[a.category]) bycat[a.category]=[]; bycat[a.category].push(wpHeadLine(a)); });
+  arts.forEach(function(a){ if(!bycat[a.category]) bycat[a.category]=[]; bycat[a.category].push('['+(arts.indexOf(a)+1)+'] '+wpHeadLine(a)); });
   var headlines = Object.keys(bycat).map(function(c){ return c.toUpperCase()+': '+bycat[c].slice(0,5).join(' | '); }).join('\n');
   var tf = mode==='short'?'Focus on SHORT-TERM impacts (days/weeks).':mode==='long'?'Focus on LONG-TERM impacts (months/years).':'Cover both SHORT-TERM and LONG-TERM impacts.';
   var p = 'You are a senior macro analyst. Today is '+new Date().toLocaleDateString('en-GB')+'. '+tf+'\nUse only facts in the headlines and market data below; do not quote prices or levels that are not given; say when evidence is thin.\n\n'+
     'Analyse these news headlines and identify significant connections between events.\n'+
     'For each connection: Event A -> Event B, Type (DIRECT/INDIRECT), Impact (POSITIVE/NEGATIVE), Mechanism (1-2 sentences), Strength (HIGH/MEDIUM/LOW), Timeline.\n'+
-    'Give the 6 most important connections only, each kept concise. End with a MACRO OUTLOOK paragraph (4-5 sentences).\n'+
+    'Cite the supporting headline numbers like [3] after each claim. Give the 6 most important connections only, each kept concise. End with a MACRO OUTLOOK paragraph (4-5 sentences).\n'+
     'Focus on non-obvious important connections like: war -> oil price (DIRECT) -> semiconductor costs (INDIRECT).\n\n'+
     (wpGetWatch()?'The investor watches: '+wpGetWatch()+'. After the MACRO OUTLOOK add a section titled WATCHLIST IMPACT with one line per watched item: expected direction (UP/DOWN/MIXED), the main driver from the headlines, and confidence.\n\n':'')+
     'MARKET DATA (live):\n'+wpMktText()+'\n\nHEADLINES (newest first, with age):\n'+headlines;
   try {
     var result = await claude(p,3500);
+    el.innerHTML = '<div style="color:#f4a261;">Checking claims against headlines...</div>';
+    var chk = wpSplitCheck(await wpVerify(result,'MARKET DATA:\n'+wpMktText()+'\n\nHEADLINES:\n'+headlines));
+    result = chk.text;
     var html = wpMd(result)
       .split('DIRECT').join('<span style="color:#e63946;font-weight:700">DIRECT</span>')
       .split('INDIRECT').join('<span style="color:#f4a261;font-weight:700">INDIRECT</span>')
@@ -805,6 +882,7 @@ async function runMacroAnalysis(mode) {
       .split('WATCHLIST IMPACT').join('<br><strong style="color:#2a9d8f;display:block;margin-top:10px;border-top:1px solid #1e2d42;padding-top:8px;">WATCHLIST IMPACT</strong>')
       .split('MACRO OUTLOOK').join('<br><strong style="color:#f4a261;display:block;margin-top:10px;border-top:1px solid #1e2d42;padding-top:8px;">MACRO OUTLOOK</strong>')
       .split('\n\n').join('<br><br>').split('\n').join('<br>');
+    html += wpSources(result,arts)+chk.note;
     el.innerHTML = '<div style="line-height:1.8;color:#9dafc8;">'+html+'</div>';
     wpAddHist(mode,html,result);
   } catch(e) { el.innerHTML = '<div style="color:#e63946;">Failed: '+e.message+'</div>'; }
@@ -1548,6 +1626,7 @@ function tAgo(pub){
   }catch(e){return '';}
 }
 function renderFeed(){
+  wpAnnotate();
   var q=(document.getElementById('search-in').value||'').toLowerCase();
   var FINANCE_CATS=['Economy','Finance','Markets','Technology','Security'];
   var win=fWin,widened=false;
@@ -1555,11 +1634,12 @@ function renderFeed(){
   var fnEl=document.getElementById('fresh-note'); if(fnEl) fnEl.textContent=widened?'Few items in that window, showing last 7 days':'';
   var list=articles.filter(function(a){
     if(wpIsData(a)) return false;
+    if(a.dup&&!q) return false;
     if(win){ var tt=wpTs(a); if(tt&&Date.now()-tt>win*3600000) return false; }
     if(fSrc!=='all'&&a.sourceType!==fSrc)return false;
     if(fCat&&a.category!==fCat)return false;
     if(fReg&&a.region!==fReg)return false;
-    if(fBrk&&a.priority!=='high')return false;
+    if(fBrk&&!wpBrk(a))return false;
     if(fTrn&&!a.translated)return false;
     if(fRl&&!a.isLive)return false;
     // When Finance chip active, filter to finance-relevant categories only
@@ -1568,8 +1648,8 @@ function renderFeed(){
     return true;
   }).sort(function(a,b){
     // Sort: Breaking first, then by publication time newest to oldest
-    if(a.priority==='high'&&b.priority!=='high') return -1;
-    if(b.priority==='high'&&a.priority!=='high') return 1;
+    if(wpBrk(a)&&!wpBrk(b)) return -1;
+    if(wpBrk(b)&&!wpBrk(a)) return 1;
     // Parse dates - handle multiple formats
     function parseDate(d) {
       if(!d) return 0;
@@ -1593,11 +1673,11 @@ function renderFeed(){
 }
 function cardHTML(a){
   var exp=expanded[a.id];
-  return '<div class="card'+(a.priority==='high'?' hi':'')+'" id="card-'+a.id+'">'+
+  return '<div class="card'+(wpBrk(a)?' hi':'')+'" id="card-'+a.id+'">'+
     '<div class="cm">'+
       '<span class="stag '+sc(a.sourceType)+'">'+sl(a.sourceType)+'</span>'+
       '<span class="ctag">'+a.category+'</span>'+
-      (a.priority==='high'?'<span class="btag">* BREAKING</span>':'')+
+      (wpBrk(a)?'<span class="btag">* BREAKING</span>':'')+(a.alsoN>0?'<span class="ctag" title="Also reported by other sources">+'+a.alsoN+' more sources</span>':'')+
       (a.isLive?'<span class="rl-badge">LIVE</span>':'')+
       (a.sourceName&&a.sourceName.indexOf('AllSides')!==-1?'<span style="font-size:9px;color:#a78bfa;border:1px solid #a78bfa;padding:1px 5px;border-radius:3px;font-weight:600">= BALANCED</span>':'')+
       (a.translated?'<span class="ltag">INTL '+a.lang+'</span>':'')+
@@ -1649,11 +1729,12 @@ function setChip(el,topic,country){
 
 // STATS
 function updateStats(){
+  wpAnnotate();
   document.getElementById('s-tot').textContent=articles.length;
   document.getElementById('s-live').textContent=articles.filter(function(a){return a.isLive;}).length;
   document.getElementById('s-src').textContent=new Set(articles.map(function(a){return a.sourceName;})).size;
   document.getElementById('s-trn').textContent=articles.filter(function(a){return a.translated;}).length;
-  document.getElementById('s-brk').textContent=articles.filter(function(a){return a.priority==='high';}).length;
+  document.getElementById('s-brk').textContent=articles.filter(function(a){return wpBrk(a);}).length;
   ['press','gov','federal','social','research'].forEach(function(t){var el=document.getElementById('fc-'+t);if(el)el.textContent=articles.filter(function(a){return a.sourceType===t;}).length;});
   var al=document.getElementById('fc-all');if(al)al.textContent=articles.length;
 }
@@ -1663,7 +1744,7 @@ function updateRegions(){
   });
 }
 function updateTicker(){
-  var hi=articles.filter(function(a){return a.priority==='high';}).slice(0,8);
+  wpAnnotate();var hi=articles.filter(function(a){return wpBrk(a)&&!a.dup;}).slice(0,8);
   var src=hi.length?hi:articles.slice(0,8); if(!src.length)return;
   var html=src.concat(src).map(function(a){return '<span class="ti"><span class="ti-src">'+a.sourceName+'</span>'+a.title+'</span><span style="color:var(--dim);margin:0 12px">.</span>';}).join('');
   document.getElementById('ticker').innerHTML=html;
