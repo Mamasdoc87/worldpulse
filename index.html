@@ -292,6 +292,14 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
         </div>
       </div>
 
+      <div id="mkt-strip" style="display:flex;gap:6px;flex-wrap:wrap;align-items:stretch;margin:0 0 8px 0;"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin:0 0 8px 0;font-size:11px;color:#6b7f99;flex-wrap:wrap;">
+        <span>Show news from:</span>
+        <select id="fresh-win" onchange="wpSetWin(this.value)" style="background:#0a0d12;color:#e8edf4;border:1px solid #1e2d42;border-radius:5px;padding:4px 6px;font-size:11px;">
+          <option value="24">Last 24 hours</option><option value="72" selected>Last 3 days</option><option value="168">Last 7 days</option><option value="0">Everything</option>
+        </select>
+        <span id="fresh-note" style="color:#f4a261;"></span>
+      </div>
       <div id="stats" class="stats" style="display:none">
         <div class="stat"><div class="stat-n" id="s-tot">0</div><div class="stat-l">Articles</div></div>
         <div class="stat"><div class="stat-n" id="s-live">0</div><div class="stat-l">Live</div></div>
@@ -352,6 +360,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Inter'
           <div style="font-size:10px;letter-spacing:1.5px;color:#f4a261;font-weight:700;margin-bottom:4px;">MY WATCHLIST (used by Macro and the AI Analyst)</div>
           <input id="watch-in" type="text" autocomplete="off" placeholder="e.g. AMD, NVDA, TSM, Brent oil, EUR/USD, gold" oninput="wpSaveWatch()" style="width:100%;box-sizing:border-box;background:#0a0d12;border:1px solid #1e2d42;border-radius:6px;padding:8px 10px;color:#e8edf4;font-size:12px;font-family:monospace;outline:none;">
         </div>
+        <button onclick="wpDailyBrief()" style="width:100%;margin-bottom:8px;background:#0077b6;color:#fff;border:none;border-radius:5px;padding:8px 6px;font-size:11px;font-weight:700;cursor:pointer;">&#128240; Daily Finance Brief</button>
         <div id="macro-result" style="font-size:11px;color:#9dafc8;line-height:1.7;max-height:400px;overflow-y:auto;"></div>
         <div style="margin-top:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-size:10px;letter-spacing:1.5px;color:#6b7f99;font-weight:700;">SAVED ANALYSES</span><button onclick="wpClearHist()" style="background:none;border:none;color:#6b7f99;font-size:10px;cursor:pointer;">clear</button></div>
@@ -474,7 +483,79 @@ function wpDecrypt(obj,pass){
    .then(function(pt){return new TextDecoder().decode(pt);});
 }
 
-function wpInitFinance(){ wpLoadWatch(); wpRenderHist(); }
+
+// MARKET SNAPSHOT + FRESHNESS + DAILY BRIEF
+var fWin=72;
+var wpMkt=null;
+function wpSetWin(v){ fWin=parseInt(v,10)||0; renderFeed(); }
+function wpTs(a){
+  var d=a&&a.pubDate; if(!d) return 0;
+  if(/^\d{8}T\d{6}/.test(d)){ d=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8)+'T'+d.slice(9,11)+':'+d.slice(11,13)+':'+d.slice(13,15); }
+  var t=new Date(d).getTime(); return isNaN(t)?0:t;
+}
+function wpAgeStr(a){ var h=Math.round((Date.now()-wpTs(a))/3600000); return h<1?'<1h':(h<48?h+'h':Math.round(h/24)+'d'); }
+function wpFreshArts(cats,max){
+  var now=Date.now();
+  var base=articles.filter(function(a){ return !cats||cats.indexOf(a.category)!==-1; }).map(function(a){ return {a:a,t:wpTs(a)}; }).filter(function(x){ return x.t&&x.t<=now+3600000; });
+  var f=base.filter(function(x){ return now-x.t<=72*3600000; });
+  if(f.length<12) f=base.filter(function(x){ return now-x.t<=168*3600000; });
+  f.sort(function(x,y){ return y.t-x.t; });
+  return f.slice(0,max).map(function(x){ return x.a; });
+}
+function wpHeadLine(a){ return '['+a.sourceName+', '+wpAgeStr(a)+' ago] '+a.title; }
+function wpMktText(){
+  if(!wpMkt||!wpMkt.items||!wpMkt.items.length) return '(no live market data available)';
+  return wpMkt.items.map(function(i){ return i.label+': '+i.text+(i.chg!=null?' ('+(i.chg>=0?'+':'')+i.chg.toFixed(2)+'% '+i.chgLabel+')':'')+' ['+i.note+']'; }).join('\n');
+}
+function wpFmt(v,dp){ return v.toLocaleString('en-GB',{minimumFractionDigits:dp,maximumFractionDigits:dp}); }
+async function wpJson(u){ var r=await fetch(u,{signal:AbortSignal.timeout(9000)}); if(!r.ok) throw new Error(r.status); return r.json(); }
+async function wpLoadMarkets(){
+  var items=[];
+  var d0=new Date(Date.now()-7*864e5).toISOString().slice(0,10);
+  var jobs=[
+    wpJson('https://api.frankfurter.dev/v1/'+d0+'..?base=USD&symbols=EUR,GBP,JPY').then(function(j){
+      var ds=Object.keys(j.rates).sort(); if(ds.length<2) return;
+      var a=j.rates[ds[ds.length-2]], b=j.rates[ds[ds.length-1]];
+      function pair(label,key,inv){ var pv=inv?1/a[key]:a[key], nv=inv?1/b[key]:b[key]; items.push({o:inv?1:3,label:label,text:wpFmt(nv,inv?4:2),chg:(nv/pv-1)*100,chgLabel:'vs prev ECB fix',note:'ECB reference rate '+ds[ds.length-1]}); }
+      pair('EUR/USD','EUR',true); pair('GBP/USD','GBP',true); pair('USD/JPY','JPY',false);
+    }),
+    wpJson('https://api.gold-api.com/price/XAU').then(function(j){ items.push({o:4,label:'Gold',text:'$'+wpFmt(j.price,0),chg:null,note:'spot per oz, updated '+String(j.updatedAt).slice(11,16)+' UTC'}); }),
+    wpJson('https://api.gold-api.com/price/XAG').then(function(j){ items.push({o:5,label:'Silver',text:'$'+wpFmt(j.price,2),chg:null,note:'spot per oz, updated '+String(j.updatedAt).slice(11,16)+' UTC'}); }),
+    wpJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true').then(function(j){
+      items.push({o:6,label:'Bitcoin',text:'$'+wpFmt(j.bitcoin.usd,0),chg:j.bitcoin.usd_24h_change,chgLabel:'24h',note:'CoinGecko live'});
+      items.push({o:7,label:'Ethereum',text:'$'+wpFmt(j.ethereum.usd,0),chg:j.ethereum.usd_24h_change,chgLabel:'24h',note:'CoinGecko live'});
+    })
+  ];
+  await Promise.all(jobs.map(function(p){ return p.catch(function(){}); }));
+  items.sort(function(x,y){ return x.o-y.o; });
+  wpMkt={t:Date.now(),items:items};
+  var el=document.getElementById('mkt-strip'); if(!el) return;
+  if(!items.length){ el.innerHTML='<div style="font-size:11px;color:#6b7f99;">Market data unavailable right now.</div>'; return; }
+  el.innerHTML=items.map(function(i){
+    var c=i.chg==null?'':'<span style="color:'+(i.chg>=0?'#2a9d8f':'#e63946')+';font-size:10px;margin-left:6px;">'+(i.chg>=0?'+':'')+i.chg.toFixed(2)+'%</span>';
+    return '<div title="'+i.note+'" style="background:#1a2030;border:1px solid #1e2d42;border-radius:6px;padding:5px 9px;"><div style="font-size:9px;letter-spacing:1px;color:#6b7f99;">'+i.label.toUpperCase()+'</div><div style="font-size:12px;font-weight:700;color:#e8edf4;font-family:monospace;">'+i.text+c+'</div></div>';
+  }).join('')+'<div style="font-size:9px;color:#3a4a60;align-self:flex-end;">updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' &middot; FX = ECB daily rate</div>';
+}
+async function wpDailyBrief(){
+  var el=document.getElementById('macro-result'); if(!el) return;
+  var arts=wpFreshArts(['Finance','Economy','Markets','Technology','Security','Conflict','Politics'],35);
+  if(arts.length<3){ el.innerHTML='<div style="color:#e63946;">Fetch Finance news first.</div>'; return; }
+  el.innerHTML='<div style="color:#f4a261;">Writing daily brief...</div>';
+  try{ await wpLoadMarkets(); }catch(e){}
+  var w=wpGetWatch();
+  var p='You are the chief market strategist writing a morning brief for a private investor. Today is '+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'.\n'+
+    'Use ONLY the market data and headlines below. Never invent prices, index levels, yields or statistics that are not given. If something is not covered, say so.\n'+
+    'Format exactly:\n## TOP 3 STORIES\n(one line each: what happened and why markets care)\n## MARKETS\n(2-3 sentences using the live data given)\n## WATCH TODAY\n(3 bullet points of things that could move markets)\n'+
+    (w?'## WATCHLIST ('+w+')\n(one line per item; only if the headlines mention it, otherwise say no fresh news)\n':'')+
+    'Keep it under 350 words.\n\nMARKET DATA:\n'+wpMktText()+'\n\nHEADLINES (newest first, with age):\n'+arts.map(wpHeadLine).join('\n');
+  try{
+    var r=await claude(p,1800);
+    var html=wpMd(r);
+    el.innerHTML='<div style="color:#6b7f99;font-size:10px;margin-bottom:6px;">Brief generated '+new Date().toLocaleString('en-GB')+' from '+arts.length+' headlines (newest '+wpAgeStr(arts[0])+' old)</div>'+html;
+    wpAddHist('brief',html,r);
+  }catch(e){ el.innerHTML='<div style="color:#e63946;">Brief failed: '+String(e&&e.message||e)+'</div>'; }
+}
+function wpInitFinance(){ wpLoadWatch(); wpRenderHist(); wpLoadMarkets(); setInterval(wpLoadMarkets,300000); }
 setTimeout(wpInitFinance,300);
 function wpSaveCloud() {
   var token = (document.getElementById('gh-token').value||'').trim();
@@ -696,19 +777,19 @@ async function runMacroAnalysis(mode) {
   if(!el) return;
   el.innerHTML = '<div style="color:#f4a261;">Analysing connections between news events...</div>';
   var cats = ['Finance','Economy','Markets','Technology','Security','Health','Conflict','Climate'];
-  var arts = articles.filter(function(a){ return cats.indexOf(a.category)!==-1; }).slice(0,40);
+  var arts = wpFreshArts(cats,40);
   if(arts.length < 3) { el.innerHTML = '<div style="color:#e63946;">Fetch Finance news first.</div>'; return; }
   var bycat = {};
-  arts.forEach(function(a){ if(!bycat[a.category]) bycat[a.category]=[]; bycat[a.category].push('['+a.sourceName+'] '+a.title); });
+  arts.forEach(function(a){ if(!bycat[a.category]) bycat[a.category]=[]; bycat[a.category].push(wpHeadLine(a)); });
   var headlines = Object.keys(bycat).map(function(c){ return c.toUpperCase()+': '+bycat[c].slice(0,5).join(' | '); }).join('\n');
   var tf = mode==='short'?'Focus on SHORT-TERM impacts (days/weeks).':mode==='long'?'Focus on LONG-TERM impacts (months/years).':'Cover both SHORT-TERM and LONG-TERM impacts.';
-  var p = 'You are a senior macro analyst. '+tf+'\n\n'+
+  var p = 'You are a senior macro analyst. Today is '+new Date().toLocaleDateString('en-GB')+'. '+tf+'\nUse only facts in the headlines and market data below; do not quote prices or levels that are not given; say when evidence is thin.\n\n'+
     'Analyse these news headlines and identify significant connections between events.\n'+
     'For each connection: Event A -> Event B, Type (DIRECT/INDIRECT), Impact (POSITIVE/NEGATIVE), Mechanism (1-2 sentences), Strength (HIGH/MEDIUM/LOW), Timeline.\n'+
     'Give the 6 most important connections only, each kept concise. End with a MACRO OUTLOOK paragraph (4-5 sentences).\n'+
     'Focus on non-obvious important connections like: war -> oil price (DIRECT) -> semiconductor costs (INDIRECT).\n\n'+
     (wpGetWatch()?'The investor watches: '+wpGetWatch()+'. After the MACRO OUTLOOK add a section titled WATCHLIST IMPACT with one line per watched item: expected direction (UP/DOWN/MIXED), the main driver from the headlines, and confidence.\n\n':'')+
-    'HEADLINES:\n'+headlines;
+    'MARKET DATA (live):\n'+wpMktText()+'\n\nHEADLINES (newest first, with age):\n'+headlines;
   try {
     var result = await claude(p,3500);
     var html = wpMd(result)
@@ -1467,7 +1548,11 @@ function tAgo(pub){
 function renderFeed(){
   var q=(document.getElementById('search-in').value||'').toLowerCase();
   var FINANCE_CATS=['Economy','Finance','Markets','Technology','Security'];
+  var win=fWin,widened=false;
+  if(win&&win<168){ var nowT=Date.now(); var nf=articles.filter(function(a){ var t=wpTs(a); return t&&nowT-t<=win*3600000; }).length; if(nf<15){ win=168; widened=true; } }
+  var fnEl=document.getElementById('fresh-note'); if(fnEl) fnEl.textContent=widened?'Few items in that window, showing last 7 days':'';
   var list=articles.filter(function(a){
+    if(win){ var tt=wpTs(a); if(tt&&Date.now()-tt>win*3600000) return false; }
     if(fSrc!=='all'&&a.sourceType!==fSrc)return false;
     if(fCat&&a.category!==fCat)return false;
     if(fReg&&a.region!==fReg)return false;
@@ -1593,14 +1678,14 @@ async function askAnalyst(){
   var q=document.getElementById('analyst-q').value.trim();if(!q)return;
   var resp=document.getElementById('analyst-r');resp.textContent=' Analysing...';
   // Include relevant articles from feed + knowledge
-  var allTitles=articles.map(function(a){return '['+a.sourceName+'] '+a.title;});
+  var allTitles=wpFreshArts(null,300).map(wpHeadLine);
   var relevant=allTitles.filter(function(t){
     var words=q.toLowerCase().split(' ');
     return words.some(function(w){return w.length>3&&t.toLowerCase().indexOf(w)!==-1;});
   });
   var ctx=relevant.length?'Relevant headlines from live feed:\n'+relevant.join('\n'):'Live feed headlines:\n'+allTitles.slice(0,8).join('\n');
   var prompt='You are a senior analyst with expertise in geopolitics, finance, markets, and current events.\n\n'+
-    ctx+'\n\n'+
+    ctx+'\n\nLive market data:\n'+wpMktText()+'\n\n'+
     (wpGetWatch()?'The user watches these assets: '+wpGetWatch()+'. Where relevant, say how the news affects them.\n\n':'')+
     'User question: '+q+'\n\n'+
     'Answer in 4-5 sentences using both the live headlines above AND your knowledge up to your training cutoff. '+
