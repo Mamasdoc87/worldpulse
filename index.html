@@ -705,12 +705,12 @@ async function runMacroAnalysis(mode) {
   var p = 'You are a senior macro analyst. '+tf+'\n\n'+
     'Analyse these news headlines and identify significant connections between events.\n'+
     'For each connection: Event A -> Event B, Type (DIRECT/INDIRECT), Impact (POSITIVE/NEGATIVE), Mechanism (1-2 sentences), Strength (HIGH/MEDIUM/LOW), Timeline.\n'+
-    'End with a MACRO OUTLOOK paragraph.\n'+
+    'Give the 6 most important connections only, each kept concise. End with a MACRO OUTLOOK paragraph (4-5 sentences).\n'+
     'Focus on non-obvious important connections like: war -> oil price (DIRECT) -> semiconductor costs (INDIRECT).\n\n'+
     (wpGetWatch()?'The investor watches: '+wpGetWatch()+'. After the MACRO OUTLOOK add a section titled WATCHLIST IMPACT with one line per watched item: expected direction (UP/DOWN/MIXED), the main driver from the headlines, and confidence.\n\n':'')+
     'HEADLINES:\n'+headlines;
   try {
-    var result = await claude(p);
+    var result = await claude(p,3500);
     var html = wpMd(result)
       .split('DIRECT').join('<span style="color:#e63946;font-weight:700">DIRECT</span>')
       .split('INDIRECT').join('<span style="color:#f4a261;font-weight:700">INDIRECT</span>')
@@ -821,11 +821,11 @@ function upLog(el,msg,state){
 }
 
 // CLAUDE
-async function claude(prompt){
+async function claude(prompt,maxTok){
   var res=await fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
     headers:{'Content-Type':'application/json','x-api-key':KEYS.anthropic,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:1000,messages:[{role:'user',content:prompt}]})
+    body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:(maxTok||1000),messages:[{role:'user',content:prompt}]})
   });
   var d=await res.json();
   if(d.error) throw new Error(d.error.message);
@@ -1606,7 +1606,7 @@ async function askAnalyst(){
     'Answer in 4-5 sentences using both the live headlines above AND your knowledge up to your training cutoff. '+
     'If the question is about a specific stock, company, or financial instrument not in the headlines, provide analysis based on your knowledge of that asset, sector trends, and relevant context. '+
     'Be specific and precise. Do not say you cannot access real-time data  -  give the best answer you can.';
-  try{var t=await claude(prompt);resp.innerHTML=wpMd(t);}
+  try{var t=await claude(prompt,1500);resp.innerHTML=wpMd(t);}
   catch(e){resp.textContent='Error: '+e.message;}
 }
 
